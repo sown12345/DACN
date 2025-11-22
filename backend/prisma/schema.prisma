@@ -1,0 +1,493 @@
+// ---------------------------------------------
+// Prisma schema for Clothing E-commerce (PostgreSQL)
+// With explicit onDelete policies
+// ---------------------------------------------
+
+generator erd {
+  provider = "prisma-erd-generator"
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Gender {
+  MALE
+  FEMALE
+  OTHER
+}
+
+enum Status {
+  ACTIVE
+  INACTIVE
+  DRAFT
+  ARCHIVED
+}
+
+enum OrderStatus {
+  WAIT_CONFIRMATION
+  CONFIRMED
+  PAID
+  FULFILLING
+  SHIPPED
+  DELIVERED
+  CANCELLED
+  RETURNED
+  WAIT_PAYMENT
+}
+
+enum UserRole {
+  ADMIN
+  STAFF
+  CUSTOMER
+}
+
+enum PaymentMethod {
+  CASH
+  VNPAY
+}
+
+
+// -----------------------
+// Identity & AuthZ
+// -----------------------
+
+model Role {
+  id          BigInt   @id @default(autoincrement())
+  name        String   @unique
+  description String?
+  permission  String[] @default([])
+  deleted     Boolean  @default(false)
+  status      Status   @default(ACTIVE)
+  createdById BigInt?
+  deletedById BigInt?
+
+  // Audit relations (Role ↔ Account)
+  createdBy Account? @relation("RoleCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  deletedBy Account? @relation("RoleDeletedBy", fields: [deletedById], references: [id], onDelete: SetNull)
+
+  // Membership relation (Role ↔ Account)
+  accounts Account[] @relation("AccountRole")
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([status])
+}
+
+model Account {
+  id       BigInt  @id @default(autoincrement())
+  fullName String?
+  roleId   BigInt?
+  username String? @unique
+  email    String? @unique
+  password String?
+  token    String?
+  deleted  Boolean @default(false)
+  status   Status  @default(ACTIVE)
+
+  // Membership (Account ↔ Role)
+  role Role? @relation("AccountRole", fields: [roleId], references: [id], onDelete: SetNull)
+
+  // Self audit (Account created by another Account)
+  createdById     BigInt?
+  createdBy       Account?  @relation("AccountCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  createdAccounts Account[] @relation("AccountCreatedBy")
+
+  // Back-relations for audit fields from other models
+  rolesCreated Role[] @relation("RoleCreatedBy")
+  rolesDeleted Role[] @relation("RoleDeletedBy")
+
+  categoriesCreated ProductCategory[] @relation("CategoryCreatedBy")
+  categoriesDeleted ProductCategory[] @relation("CategoryDeletedBy")
+
+  productsCreated Product[] @relation("ProductCreatedBy")
+  productsUpdated Product[] @relation("ProductUpdatedBy")
+  productsDeleted Product[] @relation("ProductDeletedBy")
+
+  colorsCreated ColorProduct[] @relation("ColorCreatedBy")
+  colorsDeleted ColorProduct[] @relation("ColorDeletedBy")
+
+  sizesCreated SizeProduct[] @relation("SizeCreatedBy")
+  sizesDeleted SizeProduct[] @relation("SizeDeletedBy")
+
+  assetsCreated Asset[] @relation("AssetCreatedBy")
+  assetsDeleted Asset[] @relation("AssetDeletedBy")
+
+  // ProductsOnCategories.assignedBy back-relation
+  categoryAssignments ProductsOnCategories[] @relation("CategoryAssignedBy")
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([roleId])
+  @@index([status])
+}
+
+// -----------------------
+// Customers & Addresses
+// -----------------------
+
+model Customer {
+  id       BigInt  @id @default(autoincrement())
+  fullName String?
+  username String? @unique
+  email    String? @unique
+  password String?
+  token    String?
+  avatar   String?
+  birthday String?
+  phone    String?
+  gender   Gender?
+  deleted  Boolean @default(false)
+  status   Status  @default(ACTIVE)
+
+  addresses Address[]
+  carts     CartItem[]
+  orders    Order[]
+  reviews   Review[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Address {
+  id         BigInt  @id @default(autoincrement())
+  customerId BigInt
+  cityId     Int?
+  districtId Int?
+  wardId     Int?
+  address    String
+  fullName   String?
+  phone      String?
+  isDefault  Boolean @default(true)
+
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([customerId])
+}
+
+// -----------------------
+// Category & Product
+// -----------------------
+
+model ProductCategory {
+  id          BigInt  @id @default(autoincrement())
+  name        String
+  slug        String  @unique
+  parentId    BigInt?
+  description String?
+  image       String?
+  status      Status  @default(ACTIVE)
+  position    Int?
+  deleted     Boolean @default(false)
+
+  createdById BigInt?
+  deletedById BigInt?
+
+  createdBy Account? @relation("CategoryCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  deletedBy Account? @relation("CategoryDeletedBy", fields: [deletedById], references: [id], onDelete: SetNull)
+
+  parent   ProductCategory?  @relation("CategoryToChildren", fields: [parentId], references: [id], onDelete: SetNull)
+  children ProductCategory[] @relation("CategoryToChildren")
+
+  products ProductsOnCategories[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([parentId])
+  @@index([status])
+}
+
+model Product {
+  id               BigInt   @id @default(autoincrement())
+  name             String
+  slug             String   @unique
+  description      String?
+  descriptionShort String?
+  price            Decimal? @db.Decimal(12, 2)
+  discount         Decimal? @db.Decimal(12, 2)
+  quantity         Int?
+  sold             Int      @default(0)
+  status           Status   @default(ACTIVE)
+  featured         Boolean  @default(false)
+  position         Int?
+  deleted          Boolean  @default(false)
+
+  createdById BigInt?
+  updatedById BigInt?
+  deletedById BigInt?
+
+  createdBy Account? @relation("ProductCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedBy Account? @relation("ProductUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+  deletedBy Account? @relation("ProductDeletedBy", fields: [deletedById], references: [id], onDelete: SetNull)
+
+  variants   ProductItem[]
+  assets     ProductAssets[]
+  reviews    Review[]
+  categories ProductsOnCategories[]
+
+  // NEW: thumbnail (two-way relation)
+  thumbnailAssetId BigInt?
+  thumbnail        Asset?  @relation(name: "ProductThumbnail", fields: [thumbnailAssetId], references: [id], onDelete: SetNull)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([status])
+  @@index([featured])
+  @@index([thumbnailAssetId])
+}
+
+model ProductsOnCategories {
+  productId    BigInt
+  categoryId   BigInt
+  assignedAt   DateTime @default(now())
+  assignedById BigInt?
+
+  product    Product         @relation(fields: [productId], references: [id], onDelete: Cascade)
+  category   ProductCategory @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  assignedBy Account?        @relation("CategoryAssignedBy", fields: [assignedById], references: [id], onDelete: SetNull)
+
+  @@id([productId, categoryId])
+  @@index([categoryId])
+}
+
+// -----------------------
+// Variants
+// -----------------------
+
+model ColorProduct {
+  id     BigInt  @id @default(autoincrement())
+  name   String
+  code   String?
+  slug   String  @unique
+  status Status  @default(ACTIVE)
+
+  createdById BigInt?
+  deletedById BigInt?
+
+  createdBy Account? @relation("ColorCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  deletedBy Account? @relation("ColorDeletedBy", fields: [deletedById], references: [id], onDelete: SetNull)
+
+  variants ProductItem[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model SizeProduct {
+  id     BigInt @id @default(autoincrement())
+  name   String
+  slug   String @unique
+  status Status @default(ACTIVE)
+
+  createdById BigInt?
+  deletedById BigInt?
+
+  createdBy Account? @relation("SizeCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  deletedBy Account? @relation("SizeDeletedBy", fields: [deletedById], references: [id], onDelete: SetNull)
+
+  variants ProductItem[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model ProductItem {
+  id        BigInt  @id @default(autoincrement())
+  productId BigInt
+  colorId   BigInt?
+  sizeId    BigInt?
+
+  price    Decimal? @db.Decimal(12, 2)
+  discount Decimal? @db.Decimal(12, 2)
+  quantity Int?     @default(0)
+  status   Status   @default(ACTIVE)
+
+  product Product       @relation(fields: [productId], references: [id], onDelete: Cascade)
+  color   ColorProduct? @relation(fields: [colorId], references: [id], onDelete: SetNull)
+  size    SizeProduct?  @relation(fields: [sizeId], references: [id], onDelete: SetNull)
+
+  // Back-relations (needed by CartItem / OrderItem)
+  inCarts  CartItem[]  @relation("CartItemProductItem")
+  inOrders OrderItem[] @relation("OrderItemProductItem")
+
+  // RÀNG BUỘC: một sản phẩm chỉ có 1 biến thể cho mỗi (color,size)
+  @@unique([productId, colorId, sizeId], name: "productitem_unique_combo")
+}
+
+// -----------------------
+// Assets
+// -----------------------
+
+model Asset {
+  id       BigInt  @id @default(autoincrement())
+  filename String?
+  path     String?
+  type     String?
+  format   String?
+  size     Int?
+  status   Status  @default(ACTIVE)
+  deleted  Boolean @default(false)
+
+  createdById BigInt?
+  deletedById BigInt?
+
+  createdBy Account? @relation("AssetCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  deletedBy Account? @relation("AssetDeletedBy", fields: [deletedById], references: [id], onDelete: SetNull)
+
+  productLinks ProductAssets[]
+
+  // NEW: publicId for Cloudinary hard delete
+  publicId String? @db.VarChar(255)
+
+  // Back-relation for Product.thumbnail
+  thumbnailFor Product[] @relation("ProductThumbnail")
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model ProductAssets {
+  id        BigInt  @id @default(autoincrement())
+  productId BigInt
+  assetId   BigInt
+  type      String?
+  position  Int?
+  status    Status  @default(ACTIVE)
+  deleted   Boolean @default(false)
+
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  asset   Asset   @relation(fields: [assetId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([productId, assetId])
+  @@index([productId])
+  @@index([assetId])
+}
+
+// -----------------------
+// Cart & Order
+// -----------------------
+
+model CartItem {
+  id            BigInt  @id @default(autoincrement())
+  customerId    BigInt
+  productItemId BigInt
+  quantity      Int     @default(1)
+  status        Status  @default(ACTIVE)
+  deleted       Boolean @default(false)
+
+  customer    Customer    @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  productItem ProductItem @relation(name: "CartItemProductItem", fields: [productItemId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([customerId, productItemId])
+  @@index([productItemId])
+}
+
+model Order {
+  id          BigInt      @id @default(autoincrement())
+  customerId  BigInt?
+  fullName    String?
+  email       String?
+  phone       String?
+  address     String?
+  cityId      Int?
+  districtId  Int?
+  wardId      Int?
+  note        String?
+  shippingFee Decimal?    @db.Decimal(12, 2)
+  paymentMethod PaymentMethod @default(CASH) 
+  type        String      @default("online")
+  status      OrderStatus @default(WAIT_CONFIRMATION)
+  deleted     Boolean     @default(false)
+
+  customer Customer?   @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  items    OrderItem[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([customerId])
+  @@index([status])
+}
+
+model OrderItem {
+  id            BigInt   @id @default(autoincrement())
+  orderId       BigInt
+  productItemId BigInt
+  price         Decimal? @db.Decimal(12, 2)
+  discount      Decimal? @db.Decimal(12, 2)
+  quantity      Int
+
+  order       Order       @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  productItem ProductItem @relation(name: "OrderItemProductItem", fields: [productItemId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([orderId])
+  @@index([productItemId])
+}
+
+// -----------------------
+// Reviews
+// -----------------------
+
+model Review {
+  id         BigInt  @id @default(autoincrement())
+  productId  BigInt
+  customerId BigInt
+  rating     Int
+  content    String?
+  isApproved Boolean @default(false)
+
+  product  Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([productId, customerId])
+  @@index([customerId])
+}
+
+// -----------------------
+// OTP & Paths
+// -----------------------
+
+model OTP {
+  id       BigInt   @id @default(autoincrement())
+  email    String
+  code     Int
+  expireAt DateTime
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([email])
+  @@index([expireAt])
+}
+
+model PathConfig {
+  id        BigInt   @id @default(autoincrement())
+  admin     Json?
+  client    Json?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
